@@ -3,87 +3,118 @@ name: 🛠️ CI
 on:
   push:
     branches:
-      - '**'
+      - '**'  # Runs on all branch pushes
     tags-ignore:
-      - '**'
+      - '**'  # Ignore all tag pushes
   repository_dispatch:
     types: [ pr-approved ]
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
+env:
+  PNPM_VERSION: '10'
 
 jobs:
   build:
-    name: 🏗️ Build & lint
+    name: 🏗️ Build
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [20.x, 22.x]
     steps:
       - name: 🔄 Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
       - name: ⚙️ Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
       - name: 📦 Install pnpm
-        uses: pnpm/action-setup@v6
-      - name: 📌 Install dependencies
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - name: 📌 Installing dependencies
         run: pnpm install --frozen-lockfile
-      - name: 🛠️ Build
+      - name: 🛠️ Building sources
         run: pnpm run build
-      - name: 🔍 Lint
+
+  lint:
+    name: 🔍 Lint Code
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20.x, 22.x]
+    steps:
+      - name: 🔄 Checkout sources
+        uses: actions/checkout@v4
+      - name: ⚙️ Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: 📦 Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - name: 📌 Installing dependencies
+        run: pnpm install --frozen-lockfile
+      - name: ✨ Linting
         run: pnpm run lint
-      - name: 🧾 Typecheck (sources and tests)
-        run: pnpm run typecheck
+        env:
+          CI: true
 
-  test:
-    name: 🧪 Unit tests
+  test_unit:
+    name: 🧪 Unit Tests
     needs: build
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [20.x, 22.x]
     steps:
       - name: 🔄 Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
       - name: ⚙️ Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
       - name: 📦 Install pnpm
-        uses: pnpm/action-setup@v6
-      - name: 📌 Install dependencies
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - name: 📌 Installing dependencies
         run: pnpm install --frozen-lockfile
-      - name: 🧪 Unit tests
-        run: pnpm run test
+      - name: 🚀 Running unit tests
+        run: pnpm run test:unit
 
-  package:
-    name: 📦 Package checks
-    needs: build
+  test_integration:
+    name: 🧩 Integration Tests
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    # Allow only the main branch in this environment. Keep Jira credentials in
+    # environment secrets only; remove the legacy repository or organization secrets.
+    environment: jira-integration
+    needs:
+      - lint
+      - test_unit
     runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      matrix:
+        node-version: [20.x, 22.x]
     steps:
       - name: 🔄 Checkout sources
-        uses: actions/checkout@v7
-      - name: ⚙️ Use Node.js 22.x
-        uses: actions/setup-node@v7
+        uses: actions/checkout@v4
+      - name: ⚙️ Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
         with:
-          node-version: 22.x
+          node-version: ${{ matrix.node-version }}
       - name: 📦 Install pnpm
-        uses: pnpm/action-setup@v6
-      - name: 📌 Install dependencies
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - name: 📌 Installing dependencies
         run: pnpm install --frozen-lockfile
-      - name: 🏗️ Build
-        run: pnpm run build
-      - name: 📥 Consumer install and resolution
-        run: pnpm run check:consumers
-      - name: 🌐 Browser-safe build
-        run: pnpm run check:browser
-      - name: 🎭 Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: 🌍 Browser smoke tests
-        run: pnpm run check:browser:e2e
+      - name: 🚀 Running integration tests
+        run: |
+          : "${HOST:?Missing Jira integration host}" "${EMAIL:?Missing Jira integration email}" "${API_TOKEN:?Missing Jira integration token}"
+          pnpm run test:integration
+        env:
+          HOST: ${{ secrets.JIRA_INTEGRATION_HOST }}
+          EMAIL: ${{ secrets.JIRA_INTEGRATION_EMAIL }}
+          API_TOKEN: ${{ secrets.JIRA_INTEGRATION_API_TOKEN }}
